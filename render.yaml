@@ -1,0 +1,20 @@
+services:
+  - type: worker
+    name: ratul-html-decoder-pro
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    plan: free
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: BOT_NAME
+        value: RATUL HTML DECODER PRO
+      - key: MAX_FILE_MB
+        value: "20"
+      - key: MAX_OUTPUT_MB
+        value: "60"
+      - key: DEVELOPER_LINK
+        value: https://t.me/ARAFAT_RATUL_99
+      - key: SUPPORT_LINK
+        value: https://t.me/ARAFAT_RATUL_99
