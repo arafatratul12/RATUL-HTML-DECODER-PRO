@@ -11,6 +11,7 @@ import asyncio
 from datetime import datetime, timezone
 from urllib.parse import unquote
 from io import BytesIO
+from aiohttp import web
 
 from telegram import (
     Update, InlineKeyboardButton, InlineKeyboardMarkup,
@@ -346,16 +347,66 @@ async def post_init(app: Application):
     db()
     log.info("Bot initialized")
 
+async def webhook_handler(request: web.Request):
+    secret = os.getenv("WEBHOOK_SECRET", "").strip()
+    if secret and request.headers.get("X-Telegram-Bot-Api-Secret-Token", "") != secret:
+        return web.Response(status=403, text="Forbidden")
+    try:
+        data = await request.json()
+        update = Update.de_json(data, telegram_app.bot)
+        await telegram_app.process_update(update)
+        return web.Response(text="OK")
+    except Exception:
+        log.exception("Webhook update failed")
+        return web.Response(status=500, text="Update error")
+
+async def health_handler(request: web.Request):
+    return web.json_response({"status": "ok", "bot": BOT_NAME})
+
+async def on_web_startup(app: web.Application):
+    await telegram_app.initialize()
+    await telegram_app.start()
+    public_url = (os.getenv("RENDER_EXTERNAL_URL", "") or os.getenv("PUBLIC_URL", "")).strip().rstrip("/")
+    if public_url:
+        kwargs = {"url": public_url + "/telegram", "allowed_updates": Update.ALL_TYPES}
+        secret = os.getenv("WEBHOOK_SECRET", "").strip()
+        if secret:
+            kwargs["secret_token"] = secret
+        await telegram_app.bot.set_webhook(**kwargs)
+        log.info("Telegram webhook configured")
+    else:
+        log.warning("Public URL missing; Telegram webhook not registered")
+
+async def on_web_cleanup(app: web.Application):
+    try:
+        await telegram_app.bot.delete_webhook(drop_pending_updates=False)
+    except Exception:
+        log.exception("Webhook cleanup failed")
+    await telegram_app.stop()
+    await telegram_app.shutdown()
+
+def create_web_app():
+    app = web.Application(client_max_size=MAX_FILE_BYTES + 1024 * 1024)
+    app.router.add_get("/", health_handler)
+    app.router.add_get("/health", health_handler)
+    app.router.add_post("/telegram", webhook_handler)
+    app.on_startup.append(on_web_startup)
+    app.on_cleanup.append(on_web_cleanup)
+    return app
+
+telegram_app = None
+
 def main():
+    global telegram_app
     if not BOT_TOKEN:
         raise SystemExit("BOT_TOKEN is missing. Add it in Render Environment Variables.")
-    app = Application.builder().token(BOT_TOKEN).post_init(post_init).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("help", help_cmd))
-    app.add_handler(MessageHandler(filters.Document.ALL, handle_document))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
-    log.info("Starting %s", BOT_NAME)
-    app.run_polling(allowed_updates=Update.ALL_TYPES)
+    telegram_app = Application.builder().token(BOT_TOKEN).updater(None).build()
+    telegram_app.add_handler(CommandHandler("start", start))
+    telegram_app.add_handler(CommandHandler("help", help_cmd))
+    telegram_app.add_handler(MessageHandler(filters.Document.ALL, handle_document))
+    telegram_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
+    db()
+    web.run_app(create_web_app(), host="0.0.0.0", port=int(os.getenv("PORT", "10000")))
 
 if __name__ == "__main__":
     main()
