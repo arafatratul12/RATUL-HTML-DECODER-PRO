@@ -1,5 +1,6 @@
+
 services:
-  - type: worker
+  - type: web
     name: ratul-html-decoder-pro
     runtime: python
     buildCommand: pip install -r requirements.txt
@@ -14,6 +15,8 @@ services:
         value: "20"
       - key: MAX_OUTPUT_MB
         value: "60"
+      - key: WEBHOOK_SECRET
+        generateValue: true
       - key: DEVELOPER_LINK
         value: https://t.me/ARAFAT_RATUL_99
       - key: SUPPORT_LINK
